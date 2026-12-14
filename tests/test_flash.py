@@ -1,8 +1,11 @@
 import hashlib
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "device"))
 from flash import execute, make_backup, plan, read_backup
@@ -21,51 +24,58 @@ from test_layout import V3, V4, image_fixture, manifest_fixture
 FLASH_SIZE = flash_size(V4)
 
 
+class FakeDevice:
+    CHIP_NAME = "ESP32-S3"
+    secure_download_mode = False
+
+    def __init__(self, backup_data=None):
+        self._port = SimpleNamespace(close=lambda: setattr(self, "closed", True))
+        self.started = False
+        self.closed = False
+        self.written = {}
+        self.flash_size = None
+        self.baud = None
+        self._backup_data = backup_data
+
+    def get_secure_boot_enabled(self):
+        return False
+
+    def get_flash_encryption_enabled(self):
+        return False
+
+    def run_stub(self):
+        self.started = True
+        return self
+
+    def flash_id(self):
+        assert self.started
+        return 0x1840EF
+
+    def flash_set_parameters(self, size):
+        self.flash_size = size
+
+    def change_baud(self, baud):
+        self.baud = baud
+
+    def read_mac(self):
+        return bytes([1, 2, 3, 4, 5, 6])
+
+    def read_flash(self, address, size):
+        assert self.started
+        if self._backup_data is not None:
+            assert address == 0 and size == len(self._backup_data)
+            return self._backup_data
+        return self.written[address][:size]
+
+    def flash_md5sum(self, address, size):
+        return hashlib.md5(self.written[address][:size]).hexdigest()
+
+
 class FlashTests(unittest.TestCase):
     def test_backup_initializes_stub_before_flash_access(self):
-        import tempfile
-        from types import SimpleNamespace
-        from unittest.mock import patch
-
-        class Device:
-            CHIP_NAME = "ESP32-S3"
-            secure_download_mode = False
-            started = False
-            closed = False
-
-            def __init__(self):
-                self._port = SimpleNamespace(close=lambda: setattr(self, "closed", True))
-
-            def get_secure_boot_enabled(self):
-                return False
-
-            def get_flash_encryption_enabled(self):
-                return False
-
-            def run_stub(self):
-                self.started = True
-                return self
-
-            def flash_id(self):
-                assert self.started
-                return 0x1840EF
-
-            def flash_set_parameters(self, size):
-                assert size == FLASH_SIZE
-
-            def change_baud(self, baud):
-                assert baud == 460800
-
-            def read_mac(self):
-                return bytes([1, 2, 3, 4, 5, 6])
-
-            def read_flash(self, address, size):
-                assert self.started and address == 0 and size == FLASH_SIZE
-                data = bytearray(b"\xff" * size)
-                data[0x8000:0x9000] = partition_binary(V4)
-                return data
-
-        device = Device()
+        flash = bytearray(b"\xff" * FLASH_SIZE)
+        flash[0x8000:0x9000] = partition_binary(V4)
+        device = FakeDevice(backup_data=flash)
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "backup.ctbackup"
             args = SimpleNamespace(operation="backup", file=file, port="test", board=V4)
@@ -76,59 +86,24 @@ class FlashTests(unittest.TestCase):
             self.assertEqual(
                 len(read_backup(file.read_bytes(), "01:02:03:04:05:06", V4)), FLASH_SIZE
             )
+        self.assertEqual(device.flash_size, FLASH_SIZE)
+        self.assertEqual(device.baud, 460800)
         self.assertTrue(device.started and device.closed)
 
-    def test_install_reuses_initialized_stub(self):
-        import json
-        import tempfile
-        from types import SimpleNamespace
-        from unittest.mock import patch
+    def test_install_uses_initialized_stub_with_write_flash(self):
+        device = FakeDevice()
+        calls = []
 
-        class Device:
-            CHIP_NAME = "ESP32-S3"
-            secure_download_mode = False
-
-            def __init__(self):
-                self._port = SimpleNamespace(close=lambda: None)
-                self.sync_stub_detected = False
-                self.written = {}
-
-            def get_secure_boot_enabled(self):
-                return False
-
-            def get_flash_encryption_enabled(self):
-                return False
-
-            def run_stub(self):
-                return self
-
-            def flash_id(self):
-                return 0x1840EF
-
-            def flash_set_parameters(self, size):
-                self.assert_size = size
-
-            def change_baud(self, baud):
-                self.assert_baud = baud
-
-            def read_mac(self):
-                return bytes([1, 2, 3, 4, 5, 6])
-
-            def read_flash(self, address, size):
-                return self.written[address][:size]
-
-            def flash_md5sum(self, address, size):
-                return hashlib.md5(self.written[address][:size]).hexdigest()
-
-        device = Device()
-
-        def write_flash(command, esp):
+        def write_flash(esp, addr_data, **kwargs):
             self.assertIs(esp, device)
-            self.assertTrue(esp.sync_stub_detected)
-            self.assertEqual(command[0:4], ["--port", "test", "--chip", "esp32s3"])
-            for index, value in enumerate(command[:-1]):
-                if value.startswith("0x"):
-                    esp.written[int(value, 16)] = Path(command[index + 1]).read_bytes()
+            self.assertTrue(esp.started)
+            self.assertEqual(
+                kwargs,
+                dict(flash_mode="keep", flash_freq="keep", flash_size="keep", erase_all=True),
+            )
+            calls.append([address for address, _ in addr_data])
+            for address, data in addr_data:
+                esp.written[address] = data
 
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
@@ -159,15 +134,19 @@ class FlashTests(unittest.TestCase):
                 {
                     "esptool": SimpleNamespace(
                         detect_chip=lambda *args: device,
-                        main=write_flash,
+                        write_flash=write_flash,
                     )
                 },
             ):
                 execute(args)
 
-        self.assertEqual(device.assert_size, FLASH_SIZE)
-        self.assertEqual(device.assert_baud, 460800)
-        self.assertIn(0xE000, device.written)
+        self.assertEqual(device.flash_size, FLASH_SIZE)
+        self.assertEqual(device.baud, 460800)
+        self.assertTrue(device.closed)
+        self.assertEqual(
+            calls,
+            [[0x100000, 0x400000, 0x10000, 0x8000, 0, 0x3FF000, 0x9FF000, 0xE000]],
+        )
         self.assertEqual(
             installed_version(V4, "meshcore", device.written[record_offset(V4, "meshcore")]),
             "companion-v1.16.0",
@@ -178,10 +157,6 @@ class FlashTests(unittest.TestCase):
         )
 
     def test_backup_refuses_existing_file_before_connecting(self):
-        import tempfile
-        from types import SimpleNamespace
-        from unittest.mock import patch
-
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "backup.ctbackup"
             file.write_bytes(b"previous")
@@ -289,10 +264,6 @@ class FlashTests(unittest.TestCase):
                 read_backup(header.ljust(4096, b"\0") + flash, "aa:bb:cc:dd:ee:ff", V4)
 
     def test_experimental_board_needs_opt_in_and_uses_its_layout(self):
-        import tempfile
-        from types import SimpleNamespace
-        from unittest.mock import patch
-
         with tempfile.TemporaryDirectory() as temp:
             args = SimpleNamespace(
                 operation="backup", file=Path(temp) / "v3.ctbackup", port="test", board=V3

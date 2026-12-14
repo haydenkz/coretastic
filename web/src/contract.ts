@@ -89,15 +89,13 @@ const boardDirectory = (path: string) => path.split("/").at(-2)!;
 // Supported boards first; experimental ones last.
 export const BOARDS: Record<string, BoardProfile> = Object.fromEntries(
   Object.entries(profileFiles)
-    .map(([path, profile]) => [
+    .map(([path, profile]): [string, BoardProfile] => [
       boardDirectory(path),
       { ...profile, id: boardDirectory(path) },
     ])
     .sort(
       ([a, pa], [b, pb]) =>
-        Number((pa as BoardProfile).experimental) -
-          Number((pb as BoardProfile).experimental) ||
-        (a as string).localeCompare(b as string),
+        Number(pa.experimental) - Number(pb.experimental) || a.localeCompare(b),
     ),
 );
 const TABLES: Record<string, Partition[]> = Object.fromEntries(
@@ -140,7 +138,7 @@ export function usbFilters(id: string): SerialPortFilter[] {
 }
 export function partitionBinary(id: string): Uint8Array {
   const table = partitions(id);
-  const data = new Uint8Array(4096).fill(255);
+  const data = new Uint8Array(SECTOR).fill(255);
   const view = new DataView(data.buffer);
   const subtypes: Record<string, number> = {
     factory: 0,
@@ -454,7 +452,7 @@ export function plannedImages(
         : [];
   return [
     ...apps.map((app) => ({
-      image: selectApp(release, app, versions[app]) as Image,
+      image: selectApp(release, app, versions[app]),
       kind: "app" as ImageKind,
     })),
     ...shared.map((name) => ({
@@ -478,9 +476,9 @@ export function backup(bytes: Uint8Array, mac: string, id: string): Uint8Array {
       created: new Date().toISOString(),
     }),
   );
-  const out = new Uint8Array(4096 + bytes.length);
+  const out = new Uint8Array(SECTOR + bytes.length);
   out.set(metadata);
-  out.set(bytes, 4096);
+  out.set(bytes, SECTOR);
   return out;
 }
 export function restoreBackup(
@@ -492,10 +490,10 @@ export function restoreBackup(
   // Backups name the board they came from; older ones used revision-specific names.
   const compatible = [id, ...board(id).backup_aliases];
   requireCondition(
-    input.length === size + 4096,
+    input.length === size + SECTOR,
     "Backup has the wrong length for this board.",
   );
-  const header = input.slice(0, 4096);
+  const header = input.slice(0, SECTOR);
   const end = header.indexOf(0);
   requireCondition(end > 0, "Invalid backup metadata.");
   let meta: unknown;
@@ -515,7 +513,7 @@ export function restoreBackup(
     size: recorded,
     sha256,
   } = meta as Record<string, unknown>;
-  const bytes = input.slice(4096);
+  const bytes = input.slice(SECTOR);
   requireCondition(
     format === "coretastic-backup-v1" &&
       typeof owner === "string" &&

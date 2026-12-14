@@ -51,7 +51,7 @@ function serialConnectionError(error: unknown): Error {
     });
   if (error.name === "NetworkError" || error.name === "InvalidStateError")
     return new Error(
-      "Could not open the USB serial port. On Linux, close serial monitors and verify access to /dev/ttyACM0.",
+      "Could not open the USB serial port. On Linux, close serial monitors and verify access to /dev/ttyACM0 or /dev/ttyUSB0.",
       { cause: error },
     );
   return error;
@@ -100,7 +100,7 @@ export async function program(
   }
   if (op !== "install") {
     requireCondition(
-      hash(await device.read(0x8000, 4096)) === hash(partitionBinary(id)),
+      hash(await device.read(0x8000, SECTOR)) === hash(partitionBinary(id)),
       "Installed partition table is incompatible. Back up first, then use complete installation.",
     );
     if (op !== "recovery") {

@@ -25,11 +25,12 @@ const status = el("status"),
   progressField = el("progress-field"),
   progress = el<HTMLProgressElement>("progress"),
   progressText = el("progress-text");
+type Action = Operation | "backup" | "restore";
 const logs: string[] = [];
 let device: UsbDevice | undefined,
   manifest: Manifest | undefined,
   busy = false,
-  selectedOperation = "install";
+  selectedOperation: Action = "install";
 // Versions read from the connected device; empty when unknown.
 let installed: Partial<Record<App, string | null>> = {};
 const APP_NAMES: Record<App, string> = {
@@ -103,7 +104,7 @@ const board = el<HTMLInputElement>("board"),
 const modes = [
   ...document.querySelectorAll<HTMLInputElement>('input[name="mode"]'),
 ];
-const operationUi: Record<string, { description: string; button: string }> = {
+const operationUi: Record<Action, { description: string; button: string }> = {
   meshcore: {
     description:
       "Keeps existing MeshCore settings unless you install an older version.",
@@ -163,14 +164,34 @@ function setProgress(percent: number) {
   progressText.textContent = `${Math.round(clamped)}%`;
   progressField.hidden = clamped === 0;
 }
+function disabledHint(
+  needsManifest: boolean,
+  restore: boolean,
+  restoreFile: File | undefined,
+  destructive: boolean,
+  eraseRequired: boolean,
+): string {
+  if (busy) return "";
+  if (device && needsManifest && !selectedRelease())
+    return manifest
+      ? "This release has no images for the selected board."
+      : "Waiting for the release manifest.";
+  if (device && restore && !restoreFile) return "Select a .ctbackup file.";
+  if (device && destructive && !el<HTMLInputElement>("confirmation").checked)
+    return "Confirm that existing settings can be erased.";
+  if (eraseRequired && !eraseSettings.checked)
+    return "Installing an older version erases that app's settings. Back up first, then confirm.";
+  return "";
+}
 function refresh() {
   const mode = modes.find((control) => control.checked)!.value;
-  const op =
+  const op = (
     mode === "install"
       ? "install"
       : mode === "update"
         ? updateTargets.find((control) => control.checked)!.value
-        : backupActions.find((control) => control.checked)!.value;
+        : backupActions.find((control) => control.checked)!.value
+  ) as Action;
   selectedOperation = op;
   el("update-field").hidden = mode !== "update";
   el("backup-action-field").hidden = mode !== "backup";
@@ -237,21 +258,13 @@ function refresh() {
   for (const control of updateTargets) control.disabled = busy;
   for (const control of backupActions) control.disabled = busy;
   el<HTMLInputElement>("backup-file").disabled = busy;
-  hint.textContent =
-    !busy && device && needsManifest && !selectedRelease()
-      ? manifest
-        ? "This release has no images for the selected board."
-        : "Waiting for the release manifest."
-      : !busy && device && restore && !restoreFile
-        ? "Select a .ctbackup file."
-        : !busy &&
-            device &&
-            destructive &&
-            !el<HTMLInputElement>("confirmation").checked
-          ? "Confirm that existing settings can be erased."
-          : !busy && eraseRequired && !eraseSettings.checked
-            ? "Installing an older version erases that app's settings. Back up first, then confirm."
-            : "";
+  hint.textContent = disabledHint(
+    needsManifest,
+    restore,
+    restoreFile,
+    destructive,
+    eraseRequired,
+  );
   hint.hidden = !hint.textContent;
 }
 async function task(action: () => Promise<void>) {
@@ -326,11 +339,7 @@ el("run").onclick = () =>
       if (op === "install" && !el<HTMLInputElement>("confirmation").checked)
         throw new Error("Confirm erase first.");
       const assets = new Map<string, Uint8Array>();
-      for (const { image } of plannedImages(
-        release,
-        op as Operation,
-        versions,
-      )) {
+      for (const { image } of plannedImages(release, op, versions)) {
         const response = await fetch(
           new URL(`releases/${image.file}`, document.baseURI),
           // A stale cached image would fail its checksum on every retry.
@@ -344,7 +353,7 @@ el("run").onclick = () =>
         device,
         manifest,
         boardId,
-        op as Operation,
+        op,
         assets,
         versions,
         eraseSettings.checked,
@@ -428,7 +437,7 @@ void task(async () => {
   manifest = validateManifest(await response.json());
   populateBoards();
   const count = Object.keys(manifest.boards).length;
-  el("release").textContent =
-    `Release ${manifest.version} · ${count} board${count === 1 ? "" : "s"}`;
-  log(el("release").textContent!);
+  const summary = `Release ${manifest.version} · ${count} board${count === 1 ? "" : "s"}`;
+  el("release").textContent = summary;
+  log(summary);
 });

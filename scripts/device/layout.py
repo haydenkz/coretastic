@@ -131,13 +131,13 @@ def validate_image(data, app=True, size=0x1000000):
     for _ in range(data[1]):
         if pos + 8 > len(data):
             raise ValueError("Truncated segment header")
-        size = struct.unpack_from("<I", data, pos + 4)[0]
+        segment_size = struct.unpack_from("<I", data, pos + 4)[0]
         pos += 8
-        if size > len(data) - pos:
+        if segment_size > len(data) - pos:
             raise ValueError("Truncated segment")
-        for byte in data[pos : pos + size]:
+        for byte in data[pos : pos + segment_size]:
             checksum ^= byte
-        pos += size
+        pos += segment_size
     checksum_pos = (pos // 16 + 1) * 16 - 1
     if checksum_pos + 33 != len(data) or data[checksum_pos] != checksum:
         raise ValueError("Image checksum or length mismatch")
@@ -225,7 +225,11 @@ def check_image(label, image, filename, offset, limit, directory, kind, board_id
     if image.get("file") != filename or image.get("offset") != offset:
         raise ValueError(f"{label}: wrong filename or offset")
     size = image.get("size")
-    if type(size) is not int or not 0 < size <= limit or (size + 4095) // 4096 * 4096 > limit:
+    if (
+        type(size) is not int
+        or not 0 < size <= limit
+        or (size + SECTOR - 1) // SECTOR * SECTOR > limit
+    ):
         raise ValueError(f"{label}: image exceeds its write boundary")
     digest = image.get("sha256", "")
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
