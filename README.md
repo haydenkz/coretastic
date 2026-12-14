@@ -138,11 +138,11 @@ python scripts/firmware/build.py all
 python scripts/release/package.py --version local --output release
 python scripts/release/validate_release.py release/manifest.json
 python scripts/release/source_bundle.py
-npm run test:release --prefix web
 
-# Build the static flasher with the bundle
+# Build and verify the static flasher with the bundle
 mkdir -p web/public/releases && cp release/*.bin release/manifest.json release/SHA256SUMS web/public/releases/
 npm run build --prefix web
+npm run test:release --prefix web
 ```
 
 - `build.py all` builds the selector and every locked app version for every board. Narrow it with `--version companion-v1.17.1` and `--board heltec-v3`.
@@ -176,7 +176,7 @@ New stable releases are picked up automatically. The daily [Upstream sync](.gith
 - checks that every board's upstream environment still exists, that the patches apply, and that upstream did not change the dependency or platform settings the pins were made for;
 - builds the new version for every board, checks the isolation links, and opens a pull request. The pull request is a draft if anything needs attention, with the failing patch or changed setting spelled out.
 
-Nothing is merged or released automatically. Review the pull request against the checklist it contains, and fix patches or pins on its branch when needed. To decline a version, close its pull request and keep the `upstream-sync/<app>-<version>` branch; the workflow skips versions that already have one. Preview a run locally with `python scripts/firmware/sync_upstream.py meshcore --dry-run`.
+Nothing is merged or released automatically. Review the pull request against the checklist it contains, and fix patches or pins on its branch when needed. Closing a sync pull request declines its versions permanently (even if you delete the branch). Preview a run locally with `python scripts/firmware/sync_upstream.py meshcore --dry-run`.
 
 The workflow needs **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests**, or an `UPSTREAM_SYNC_TOKEN` repository secret (a fine-grained token with contents and pull request write access). Only pull requests opened with that token trigger CI; with the default token, CI starts once you push to the branch.
 
@@ -185,7 +185,12 @@ To adopt a version by hand (for example an older one, or when the automation can
 1. Confirm the version is a stable upstream release whose Heltec V4 target drives both front ends (GC1109 on V4.2, KCT8103L on V4.3).
 2. Add it to `upstream-lock.json` (newest first) with its full commit hash, and drop the oldest entry to keep three.
 3. Create `<app>/versions/<version>/` with `integration.ini`, `dependencies.json`, and `patches/`, starting from the nearest existing version. Rebase the patches until `git apply --check` passes, and pin every dependency the upstream build resolves.
-4. Run `python scripts/firmware/build.py <app> --version <version>`, then package and validate a release. If the new version is the newest, move the `<app>/upstream` submodule to it.
+4. Run `python scripts/firmware/build.py <app> --version <version>` and `python scripts/release/validate_release.py --build <app> <version>`, then package and validate a release. If the new version is the newest, move the `<app>/upstream` submodule to it.
+
+### Cutting a release
+
+1. Add a `## vX.Y.Z - YYYY-MM-DD` section to `CHANGELOG.md` (the release workflow uses it as the GitHub release notes).
+2. Tag `vX.Y.Z` on `main` and push the tag. `.github/workflows/release.yml` builds every board and locked version, validates the bundle, publishes the GitHub release, and deploys the updated web flasher to GitHub Pages.
 
 ### Repository layout
 
@@ -199,7 +204,7 @@ scripts/          Python tooling
   firmware/       build.py, prepare.py, sync_upstream.py, integration.cpp, pio_integration.py, oled_brand.py
   release/        package.py, validate_release.py, source_bundle.py, restore_git.py
 web/              Browser flasher (Vite/TypeScript)
-tests/            Host and Python tests (selector, screens, flash, layout)
+tests/            Host and Python tests (selector, OLED, integration, flash, layout, sync)
 ```
 
 ## License
