@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.2 - 2026-12-14
+
+- Adds MeshCore `companion-v1.19.0`. This release offers MeshCore `companion-v1.19.0`, `companion-v1.18.0`, and `companion-v1.17.1` (`companion-v1.17.0` is no longer offered), and Meshtastic `v2.7.26.54e0d8d`.
+- Upgrades the CLI flasher to `esptool` 5.7.0 (`esptool.write_flash`) and removes obsolete `esptool` 4.x transitive pins.
+- Updates the web flasher (`@noble/hashes` 2.5.0, `vite` 8.4.3, `vitest` 5.1.2, `prettier` 3.10.3) and clarifies the Linux serial-port error hint for both `/dev/ttyACM0` (V4) and `/dev/ttyUSB0` (V3).
+- Updates Python tooling dependencies (`bottle` 0.13.5, `certifi` 2026.11.20, `cryptography` 51.0.1, `Pillow` 13.0.0, `clang-format` 23.1.5, `ruff` 0.17.7) and enforces web Prettier checks in CI.
+
 ## v0.2.1 - 2026-10-18
 
 - Adds MeshCore `companion-v1.18.0`. This release offers MeshCore `companion-v1.18.0`, `companion-v1.17.1`, and `companion-v1.17.0` (`companion-v1.16.0` is no longer offered), and Meshtastic `v2.7.26.54e0d8d`.
