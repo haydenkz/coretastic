@@ -3,8 +3,8 @@
 
 import argparse
 import os
-import subprocess
 import shutil
+import subprocess
 
 from prepare import ROOT, boards, build_dir, environment, input_digest, lock, prepare
 

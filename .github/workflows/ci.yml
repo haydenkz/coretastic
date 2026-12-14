@@ -40,6 +40,7 @@ jobs:
       - run: npm ci --prefix web
       - name: Web checks
         run: |
+          npm run format:check --prefix web
           npm run lint --prefix web
           npm run test --prefix web
           npm run build --prefix web

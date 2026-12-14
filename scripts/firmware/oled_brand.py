@@ -13,8 +13,8 @@ committed header drifts from the sources.
 """
 
 import argparse
-
 from pathlib import Path
+
 from PIL import Image as PillowImage
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -166,13 +166,6 @@ def meshtastic_tile(width, height):
     bolt_image = Image(width, height, bolt)
     bolt_image = crop(bolt_image, ink_bounds(bolt_image, lambda value: value))
     return stamp(width, height, bolt_image.pixels)
-
-
-TILES = (
-    ("kWordmark", wordmark_tile),
-    ("kMeshcoreMark", meshcore_tile),
-    ("kMeshtasticMark", meshtastic_tile),
-)
 
 
 def build():

@@ -161,50 +161,56 @@ def sync(component, keep, dry_run, skip=()):
     report = [f"## {component}: adopt {', '.join(summary['adopted'])}", ""]
     upstream = ROOT / component / "upstream"
     with tempfile.TemporaryDirectory(prefix="coretastic-sync-") as temporary:
-        base_checkout = Path(temporary) / "base"
-        worktree(upstream, fetch_commit(component, base["version"]), base_checkout)
-        previous = project_config(base_checkout)
-        for release in adopted:
-            version, commit = release["version"], release["commit"]
-            upstream_ref = f"+{commit}:refs/coretastic/{version}"
-            subprocess.run(
-                ["git", "fetch", "--quiet", "--no-tags", entry["repository"], upstream_ref],
-                cwd=upstream,
-                check=True,
-            )
-            checkout = Path(temporary) / version
-            worktree(upstream, commit, checkout)
-            patches = sorted((config_dir(component, base["version"]) / "patches").glob("*.patch"))
-            failures = check_patches(checkout, patches)
-            findings = compare_environments(previous, project_config(checkout), environments)
-            report += [
-                f"### {version}",
-                "",
-                f"- Commit: [`{commit[:12]}`]({entry['repository'].removesuffix('.git')}"
-                f"/commit/{commit})",
-                f"- Configuration seeded from `{base['version']}`",
-            ]
-            if failures:
-                for name, error in failures:
-                    report.append(f"- **Patch `{name}` does not apply:**")
-                    report += ["  ```", *("  " + line for line in error.splitlines()), "  ```"]
-                summary["attention"].append(f"{version}: patches need rebasing")
-            else:
-                count = f"{len(patches)} patch" + ("" if len(patches) == 1 else "es")
-                report.append(f"- {count} from `{base['version']}` apply cleanly")
-            if findings:
-                report += [f"- **{finding}**" for finding in findings]
-                summary["attention"].append(f"{version}: upstream build settings changed")
-            else:
-                report.append(
-                    f"- Every board's upstream environment exists with unchanged "
-                    f"{', '.join(PINNED_SETTINGS)}, so the existing pins still apply"
+        try:
+            base_checkout = Path(temporary) / "base"
+            worktree(upstream, fetch_commit(component, base["version"]), base_checkout)
+            previous = project_config(base_checkout)
+            for release in adopted:
+                version, commit = release["version"], release["commit"]
+                upstream_ref = f"+{commit}:refs/coretastic/{version}"
+                subprocess.run(
+                    ["git", "fetch", "--quiet", "--no-tags", entry["repository"], upstream_ref],
+                    cwd=upstream,
+                    check=True,
                 )
-            report.append("")
-        for directory in Path(temporary).iterdir():
-            subprocess.run(
-                ["git", "worktree", "remove", "--force", str(directory)], cwd=upstream, check=True
-            )
+                checkout = Path(temporary) / version
+                worktree(upstream, commit, checkout)
+                patches = sorted(
+                    (config_dir(component, base["version"]) / "patches").glob("*.patch")
+                )
+                failures = check_patches(checkout, patches)
+                findings = compare_environments(previous, project_config(checkout), environments)
+                report += [
+                    f"### {version}",
+                    "",
+                    f"- Commit: [`{commit[:12]}`]({entry['repository'].removesuffix('.git')}"
+                    f"/commit/{commit})",
+                    f"- Configuration seeded from `{base['version']}`",
+                ]
+                if failures:
+                    for name, error in failures:
+                        report.append(f"- **Patch `{name}` does not apply:**")
+                        report += ["  ```", *("  " + line for line in error.splitlines()), "  ```"]
+                    summary["attention"].append(f"{version}: patches need rebasing")
+                else:
+                    count = f"{len(patches)} patch" + ("" if len(patches) == 1 else "es")
+                    report.append(f"- {count} from `{base['version']}` apply cleanly")
+                if findings:
+                    report += [f"- **{finding}**" for finding in findings]
+                    summary["attention"].append(f"{version}: upstream build settings changed")
+                else:
+                    report.append(
+                        f"- Every board's upstream environment exists with unchanged "
+                        f"{', '.join(PINNED_SETTINGS)}, so the existing pins still apply"
+                    )
+                report.append("")
+        finally:
+            for directory in Path(temporary).iterdir():
+                subprocess.run(
+                    ["git", "worktree", "remove", "--force", str(directory)],
+                    cwd=upstream,
+                    check=False,
+                )
     if dropped:
         report += [f"Dropped to keep {keep} versions: {', '.join(f'`{v}`' for v in dropped)}", ""]
     summary["report"] = "\n".join(report)

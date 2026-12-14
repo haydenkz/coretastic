@@ -6,7 +6,6 @@ import contextlib
 import hashlib
 import json
 import sys
-import tempfile
 from pathlib import Path
 
 from layout import (
@@ -33,22 +32,22 @@ def make_backup(data, mac, board):
     metadata = json.dumps(
         dict(format="coretastic-backup-v1", mac=mac, board=board, size=len(data), sha256=sha(data))
     ).encode()
-    return metadata.ljust(4096, b"\0") + data
+    return metadata.ljust(SECTOR, b"\0") + data
 
 
 def read_backup(data, mac, board_id):
     size = flash_size(board_id)
     # Backups name the board they came from; older ones used revision-specific names.
     compatible = {board_id, *board(board_id)["backup_aliases"]}
-    if len(data) != size + 4096:
+    if len(data) != size + SECTOR:
         raise ValueError("Wrong backup length for this board")
     try:
-        meta = json.loads(data[:4096].split(b"\0", 1)[0])
+        meta = json.loads(data[:SECTOR].split(b"\0", 1)[0])
     except ValueError:
         meta = None
     if not isinstance(meta, dict):
         raise ValueError("Invalid backup metadata")
-    flash = data[4096:]
+    flash = data[SECTOR:]
     if (
         meta.get("format") != "coretastic-backup-v1"
         or not isinstance(meta.get("mac"), str)
@@ -89,7 +88,7 @@ def plan(manifest, board_id, operation, read, versions=None, erase_settings=Fals
     versions = versions or {}
     release = board_release(manifest, board_id)
     if operation != "install":
-        if read(0x8000, 4096) != partition_binary(board_id):
+        if read(0x8000, SECTOR) != partition_binary(board_id):
             raise ValueError("Incompatible installed layout: back up, then use install --erase")
         if operation != "recovery":
             boot = release["images"]["bootloader"]
@@ -181,62 +180,39 @@ def execute(args):
                 output.write(data)
             print(f"Saved private full-flash backup: {args.file}")
             return
-        with tempfile.TemporaryDirectory(prefix="coretastic-") as temp:
-            directory = Path(temp)
-            if args.operation == "restore":
-                data = read_backup(backup_input, mac, args.board)
-                path = directory / "restore.bin"
-                path.write_bytes(data)
-                files = [(0, path)]
-            else:
-                erase_settings = getattr(args, "erase_settings", False)
-                writes = plan(
-                    manifest, args.board, args.operation, esp.read_flash, versions, erase_settings
+        if args.operation == "restore":
+            payloads = [(0, read_backup(backup_input, mac, args.board))]
+        else:
+            erase_settings = getattr(args, "erase_settings", False)
+            writes = plan(
+                manifest, args.board, args.operation, esp.read_flash, versions, erase_settings
+            )
+            # Snapshot validated bytes before writing so source files cannot change mid-flash.
+            payloads = []
+            for offset, source in writes:
+                if isinstance(source, dict):
+                    data = (args.manifest.parent / source["file"]).read_bytes()
+                    if sha(data) != source["sha256"]:
+                        raise ValueError("Bundle changed after validation")
+                    print(f"Writing {source['file']} at {offset:#x}")
+                else:
+                    data = source
+                payloads.append((offset, data))
+        # esptool writes in the order given, which is the order plan() needs.
+        esptool.write_flash(
+            esp,
+            payloads,
+            flash_mode="keep",
+            flash_freq="keep",
+            flash_size="keep",
+            erase_all=args.operation in ("install", "restore"),
+        )
+        # The stub hashes each range on the device, so nothing is read back over USB.
+        for address, data in payloads:
+            if esp.flash_md5sum(address, len(data)) != hashlib.md5(data).hexdigest():
+                raise ValueError(
+                    f"Read-back verification failed at {address:#x}. Retry USB recovery"
                 )
-                # Snapshot validated bytes to prevent source files changing during write.
-                files = []
-                for offset, source in writes:
-                    if isinstance(source, dict):
-                        data = (args.manifest.parent / source["file"]).read_bytes()
-                        if sha(data) != source["sha256"]:
-                            raise ValueError("Bundle changed after validation")
-                        print(f"Writing {source['file']} at {offset:#x}")
-                    else:
-                        data = source
-                    path = directory / f"{offset:08x}.bin"
-                    path.write_bytes(data)
-                    files.append((offset, path))
-            command = [
-                "--port",
-                args.port,
-                "--chip",
-                "esp32s3",
-                "--after",
-                "no_reset_stub",
-                "write_flash",
-                "--flash_mode",
-                "keep",
-                "--flash_freq",
-                "keep",
-                "--flash_size",
-                "keep",
-            ]
-            if args.operation in ("install", "restore"):
-                command.append("--erase-all")
-            # esptool writes in the order given, which is the order plan() needs.
-            for address, file in files:
-                command.extend([hex(address), str(file)])
-            # The stub is already running on `esp`; tell esptool.main not to
-            # upload it a second time (overlapping RAM raises FatalError).
-            esp.sync_stub_detected = True
-            esptool.main(command, esp=esp)
-            # The stub hashes each range on the device, so nothing is read back over USB.
-            for address, file in files:
-                data = file.read_bytes()
-                if esp.flash_md5sum(address, len(data)) != hashlib.md5(data).hexdigest():
-                    raise ValueError(
-                        f"Read-back verification failed at {address:#x}. Retry USB recovery"
-                    )
         print("Verified. Disconnect USB and press RESET with PRG released.")
     finally:
         esp._port.close()
