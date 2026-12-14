@@ -2,7 +2,7 @@ ajsonrpc==1.2.0
 anyio==4.16.0
 argcomplete==3.8.0
 bitarray==3.12.5
-bitstring==4.4.0
+bitstring==5.0.0
 bottle==0.13.5
 certifi==2026.11.20
 cffi==2.1.1
