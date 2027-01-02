@@ -24,6 +24,10 @@
     "release_tag_prefix": "v",
     "versions": [
       {
+        "version": "v2.8.4.f14ced3",
+        "commit": "f14ced3b2a4dbf7afbbf58fc460f278cdaf3298b"
+      },
+      {
         "version": "v2.7.26.54e0d8d",
         "commit": "54e0d8d0ab2ff56b3a9ce967e53f79e49af560fb"
       }
